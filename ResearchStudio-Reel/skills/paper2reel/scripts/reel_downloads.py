@@ -31,7 +31,6 @@ MODULE_FILES: dict[str, dict[str, set[str]]] = {
     "poster": {
         "files": {"poster.html", "poster.png", "poster.pdf", "poster.pptx"},
         "directories": {
-            "assets/_pptx_build",
             "assets/figures",
             "assets/fonts",
             "assets/logos",
@@ -46,6 +45,16 @@ MODULE_FILES: dict[str, dict[str, set[str]]] = {
         "files": {"blog_en.docx", "blog_zh.docx"},
         "directories": set(),
     },
+}
+# Manifests written before the storage-retention policy changed may still list
+# html2pptx's build tree in the Poster archive. New manifests must never select
+# it, but readers keep accepting that one historical directory until archive
+# migration rebuilds each manifest. This prevents a Skill rollout from turning
+# otherwise-valid historical download links into HTTP 409 responses.
+LEGACY_MODULE_DIRECTORIES: dict[str, set[str]] = {
+    "poster": {"assets/_pptx_build"},
+    "video": set(),
+    "blog": set(),
 }
 ALL_PACKAGE_ROOT_FILES = {
     "reel.html",
@@ -143,6 +152,15 @@ def matches_module(relative: Path | PurePosixPath, module: str) -> bool:
             relative_posix.startswith(f"{directory}/")
             for directory in spec["directories"]
         )
+    )
+
+
+def matches_legacy_module(relative: Path | PurePosixPath, module: str) -> bool:
+    """Accept only retired paths that may occur in historical manifests."""
+    relative_posix = relative.as_posix()
+    return any(
+        relative_posix.startswith(f"{directory}/")
+        for directory in LEGACY_MODULE_DIRECTORIES[module]
     )
 
 
@@ -545,9 +563,15 @@ def validate_download_manifest(
             seen_arcnames.add(arcname_key)
 
             if delivery == "on_demand" and kind in MODULE_FILES:
-                if not matches_module(PurePosixPath(source_path), kind) or not matches_module(
-                    PurePosixPath(arcname), kind
-                ):
+                source_relative = PurePosixPath(source_path)
+                archive_relative = PurePosixPath(arcname)
+                source_matches = matches_module(
+                    source_relative, kind
+                ) or matches_legacy_module(source_relative, kind)
+                archive_matches = matches_module(
+                    archive_relative, kind
+                ) or matches_legacy_module(archive_relative, kind)
+                if not source_matches or not archive_matches:
                     issues.append(
                         _issue(
                             "DOWNLOAD_FILE_CLASSIFICATION_INVALID",
