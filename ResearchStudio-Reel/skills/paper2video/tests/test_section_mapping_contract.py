@@ -693,6 +693,39 @@ class SectionMappingReceiptTests(unittest.TestCase):
             with self.assertRaisesRegex(contract.SectionMappingError, "media/input artifact changed"):
                 contract.validate_video_qa_acceptance(bundle)
 
+    def test_acceptance_binds_exact_raw_map_bytes_including_title_extra(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            bundle, _timeline = self._write_bundle(Path(tmp))
+            self._write_passed_qa(bundle)
+            receipt = contract.seal_video_qa_acceptance(bundle)
+            map_path = bundle / "assets" / "meta" / "section_slide_map.json"
+            self.assertEqual(
+                contract.file_digest(map_path),
+                receipt["section_slide_map_sha256"],
+            )
+            raw = json.loads(map_path.read_text(encoding="utf-8"))
+            raw["title"] = [2]
+            contract.write_json_atomic(map_path, raw)
+            with self.assertRaisesRegex(
+                contract.SectionMappingError,
+                "section_slide_map_sha256",
+            ):
+                contract.validate_video_qa_acceptance(bundle)
+
+    def test_viewer_map_has_only_canonical_keys_and_deterministic_title(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            bundle, _timeline = self._write_bundle(Path(tmp))
+            self._write_passed_qa(bundle)
+            contract.seal_video_qa_acceptance(bundle)
+            self.assertEqual(
+                {
+                    "title": [1, 2],
+                    "method": [1],
+                    "key-result": [2],
+                },
+                contract.canonical_viewer_section_map(bundle),
+            )
+
     def test_validate_only_cli_rechecks_without_rewriting_receipt(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             bundle, _timeline = self._write_bundle(Path(tmp))

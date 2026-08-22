@@ -9,6 +9,8 @@ the final-package checker use this module so path validation cannot drift.
 from __future__ import annotations
 
 import json
+import os
+import re
 import shutil
 import zipfile
 from datetime import datetime, timezone
@@ -20,6 +22,8 @@ DOWNLOAD_SCHEMA_VERSION = "paper2reel.downloads.v1"
 DOWNLOAD_ALL_PACKAGE_VERSION = "paper2reel.all.v2"
 DOWNLOAD_MANIFEST_PATH = Path("assets/meta/reel_downloads.json")
 DOWNLOAD_DELIVERIES = {"materialized", "on_demand"}
+AUTHORITY_RELEASE_ENV = "RESEARCHSTUDIO_REEL_AUTHORITY_RELEASE_ID"
+AUTHORITY_RELEASE_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,127}\Z")
 ARCHIVE_ORDER = ("all", "poster", "video", "blog")
 ARCHIVE_META = {
     "all": {"label": "All", "filename": "all_final.zip"},
@@ -358,6 +362,9 @@ def build_download_manifest(
         "created_at": utc_now(),
         "archives": archives,
     }
+    authority_release = os.environ.get(AUTHORITY_RELEASE_ENV, "").strip()
+    if authority_release:
+        payload["authority_release_id"] = authority_release
     if has_reel_runtime:
         payload["all_package_version"] = DOWNLOAD_ALL_PACKAGE_VERSION
     return payload
@@ -403,6 +410,17 @@ def validate_download_manifest(
                 "DOWNLOAD_MANIFEST_SCHEMA_INVALID",
                 f"schema_version must be {DOWNLOAD_SCHEMA_VERSION}.",
                 data={"actual": payload.get("schema_version")},
+            )
+        )
+    authority_release = payload.get("authority_release_id")
+    if authority_release is not None and (
+        not isinstance(authority_release, str)
+        or AUTHORITY_RELEASE_RE.fullmatch(authority_release) is None
+    ):
+        issues.append(
+            _issue(
+                "DOWNLOAD_AUTHORITY_RELEASE_INVALID",
+                "authority_release_id must be a non-empty canonical string when present.",
             )
         )
     all_package_version = payload.get("all_package_version")

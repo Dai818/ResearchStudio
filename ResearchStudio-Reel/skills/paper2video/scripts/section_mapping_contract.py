@@ -25,7 +25,7 @@ from typing import Any
 
 REPORT_SCHEMA = "paper2video_section_mapping.v1"
 VIDEO_QA_SCHEMA = "paper2video_qa.v1"
-QA_ACCEPTANCE_SCHEMA = "paper2video_reel_qa_acceptance.v2"
+QA_ACCEPTANCE_SCHEMA = "paper2video_reel_qa_acceptance.v3"
 QA_INPUTS_SCHEMA = "paper2video_qa_inputs.v1"
 NON_BLOCKING_WARNING_CODES = frozenset({"audio_extra_files"})
 
@@ -854,6 +854,12 @@ def seal_video_qa_acceptance(
         "accepted_at": utc_now(),
         "timeline_sha256": json_digest(timeline),
         "mapping_report_sha256": json_digest(mapping_report),
+        # Bind the exact bytes, not only the normalized canonical mapping.
+        # Paper2Reel historically read this raw file and could therefore see
+        # an unsealed extra key (notably ``title``) after Video QA.
+        "section_slide_map_sha256": file_digest(
+            meta_dir / "section_slide_map.json"
+        ),
         "video_qa_report_sha256": json_digest(qa_report),
         "video_qa_report_path": qa_report_relative,
         "video_qa_created_at": qa_report.get("created_at"),
@@ -894,6 +900,9 @@ def validate_video_qa_acceptance(
     expected = {
         "timeline_sha256": json_digest(timeline),
         "mapping_report_sha256": json_digest(mapping_report),
+        "section_slide_map_sha256": file_digest(
+            meta_dir / "section_slide_map.json"
+        ),
         "video_qa_report_sha256": json_digest(qa_report),
     }
     stale = [name for name, digest in expected.items() if receipt.get(name) != digest]
@@ -907,3 +916,25 @@ def validate_video_qa_acceptance(
             "rerun strict QA and reseal"
         )
     return receipt
+
+
+def canonical_viewer_section_map(bundle_dir: Path) -> dict[str, list[int]]:
+    """Return only acceptance-sealed canonical keys plus a fixed title map."""
+    bundle_dir = bundle_dir.resolve()
+    validate_video_qa_acceptance(bundle_dir)
+    meta_dir = bundle_dir / "assets" / "meta"
+    canonical = canonical_section_records(read_json(meta_dir / "sections.json"))
+    canonical_ids = [section["id"] for section in canonical]
+    slides = script_slide_records(
+        read_json(bundle_dir / "assets" / "audio" / "script.json")
+    )
+    mapping = normalize_existing_mapping(
+        read_json(meta_dir / "section_slide_map.json"),
+        slides,
+        allowed_section_ids=set(canonical_ids),
+    )
+    validate_final_script_mapping(canonical, slides, mapping)
+    return {
+        "title": list(range(1, len(slides) + 1)),
+        **{section_id: list(mapping[section_id]) for section_id in canonical_ids},
+    }

@@ -42,6 +42,7 @@ if str(PAPER2VIDEO_SCRIPTS) not in sys.path:
 
 from section_mapping_contract import (  # noqa: E402
     SectionMappingError,
+    canonical_viewer_section_map,
     validate_video_qa_acceptance,
 )
 
@@ -328,6 +329,7 @@ def build_viewer_command(
     slides_dir: Path,
     python_exe: str,
     download_mode: str = "materialized",
+    section_slide_map: Path | None = None,
 ) -> list[str]:
     cmd = [
         python_exe,
@@ -343,10 +345,7 @@ def build_viewer_command(
     ]
     optional_pairs = [
         ("--script-json", bundle_dir / "assets" / "audio" / "script.json"),
-        (
-            "--section-slide-map",
-            bundle_dir / "assets" / "meta" / "section_slide_map.json",
-        ),
+        ("--section-slide-map", section_slide_map),
         ("--blog-outline-en", bundle_dir / "assets" / "meta" / "outline_en.json"),
         ("--blog-outline-zh", bundle_dir / "assets" / "meta" / "outline_zh.json"),
         ("--blog-figures-dir", bundle_dir / "assets" / "figures"),
@@ -355,7 +354,7 @@ def build_viewer_command(
         ("--download-video-dir", bundle_dir),
     ]
     for flag, path in optional_pairs:
-        if path.exists():
+        if path is not None and path.exists():
             cmd.extend([flag, str(path)])
     return cmd
 
@@ -527,6 +526,9 @@ def build_reel(
             f"{str(qa_acceptance.get('timeline_sha256') or '')[:12]}",
             flush=True,
         )
+        viewer_mapping = canonical_viewer_section_map(bundle_dir)
+    else:
+        viewer_mapping = None
     resolved_ffmpeg = resolve_executable(ffmpeg)
     if resolved_ffmpeg is None and not dry_run:
         raise SystemExit(
@@ -535,6 +537,9 @@ def build_reel(
 
     with tempfile.TemporaryDirectory(prefix="paper2reel-build-") as tmp:
         staging_dir = Path(tmp) / "reel"
+        sealed_viewer_map = Path(tmp) / "sealed_section_slide_map.json"
+        if viewer_mapping is not None:
+            write_json(sealed_viewer_map, viewer_mapping)
         run_cmd(
             build_viewer_command(
                 bundle_dir,
@@ -542,6 +547,7 @@ def build_reel(
                 slides_dir,
                 python_exe,
                 download_mode,
+                sealed_viewer_map if viewer_mapping is not None else None,
             ),
             dry_run=dry_run,
         )

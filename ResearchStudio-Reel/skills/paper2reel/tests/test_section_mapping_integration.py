@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -14,21 +15,60 @@ if str(SCRIPTS_DIR) not in sys.path:
 
 import build_reel_from_paper as bootstrap  # noqa: E402
 import build_section_media_from_timeline as media  # noqa: E402
+import reel_downloads as downloads  # noqa: E402
 
 
 class ReelSectionMappingIntegrationTests(unittest.TestCase):
-    def test_bootstrap_passes_sealed_map_to_base_viewer(self) -> None:
+    def test_download_manifest_records_authority_only_when_host_sets_it(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with patch.dict(os.environ, {}, clear=True):
+                standalone = downloads.build_download_manifest(
+                    bundle_root=root,
+                    poster_source=None,
+                    video_source=None,
+                    blog_source=None,
+                    delivery="on_demand",
+                )
+            self.assertNotIn("authority_release_id", standalone)
+            with patch.dict(
+                os.environ,
+                {downloads.AUTHORITY_RELEASE_ENV: "bfa3730-provenance-v1"},
+            ):
+                hosted = downloads.build_download_manifest(
+                    bundle_root=root,
+                    poster_source=None,
+                    video_source=None,
+                    blog_source=None,
+                    delivery="on_demand",
+                )
+            self.assertEqual(
+                "bfa3730-provenance-v1",
+                hosted["authority_release_id"],
+            )
+            hosted["authority_release_id"] = "../writable"
+            issues = downloads.validate_download_manifest(
+                hosted,
+                bundle_root=root,
+                require_sources=False,
+            )
+            self.assertIn(
+                "DOWNLOAD_AUTHORITY_RELEASE_INVALID",
+                {issue["code"] for issue in issues},
+            )
+
+    def test_bootstrap_passes_only_backend_sanitized_map_to_base_viewer(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             bundle = root / "bundle"
-            mapping = bundle / "assets" / "meta" / "section_slide_map.json"
-            mapping.parent.mkdir(parents=True)
-            mapping.write_text('{"method":[2]}', encoding="utf-8")
+            mapping = root / "sealed_section_slide_map.json"
+            mapping.write_text('{"title":[1,2],"method":[2]}', encoding="utf-8")
             command = bootstrap.build_viewer_command(
                 bundle,
                 root / "staging",
                 root / "slides",
                 "python3",
+                section_slide_map=mapping,
             )
             flag = command.index("--section-slide-map")
             self.assertEqual(str(mapping), command[flag + 1])
