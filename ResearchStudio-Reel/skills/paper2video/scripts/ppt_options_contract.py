@@ -340,7 +340,7 @@ def export_flags_from_options(opts: Mapping[str, object]) -> list[str]:
     if animation != "none":
         flags.append(
             f"--animation-trigger "
-            f"{opts.get('ppt_animation_trigger') or 'after-previous'}"
+            f"{opts.get('ppt_animation_trigger') or 'on-click'}"
         )
     if bool(opts.get("ppt_native_objects")):
         flags.append("--native-objects")

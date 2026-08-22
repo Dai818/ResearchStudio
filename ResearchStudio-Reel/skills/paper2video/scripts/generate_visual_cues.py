@@ -23,6 +23,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Iterable
 
+from pptx2video.audio_files import load_audio_manifest_file_map, resolve_audio_path
 from pptx2video.ffmpeg import find_ffmpeg_pair
 
 try:
@@ -1849,8 +1850,18 @@ def estimate_duration(text: str, words_per_minute: float) -> float:
 def load_durations(sections: list[Section], audio_dir: Path | None,
                    *, estimate: bool, words_per_minute: float) -> dict[str, float]:
     durations: dict[str, float] = {}
+    audio_file_map = load_audio_manifest_file_map(audio_dir) if audio_dir else {}
     for sec in sections:
-        audio = audio_dir / f"{sec.sid}.mp3" if audio_dir else None
+        audio = (
+            resolve_audio_path(
+                audio_dir,
+                sec.sid,
+                file_map=audio_file_map,
+                allow_legacy=True,
+            )
+            if audio_dir
+            else None
+        )
         if audio and audio.is_file():
             durations[sec.sid] = probe_duration(audio)
         elif estimate:
@@ -2677,7 +2688,14 @@ def main() -> None:
     ap.add_argument("project_path", help="ppt-master or paper2video project root")
     ap.add_argument("--svg-dir", default=None, help="SVG directory (default: <project>/svg_output)")
     ap.add_argument("--script-json", default=None, help="Narration script JSON; default falls back to notes/*.md")
-    ap.add_argument("--audio-dir", default=None, help="Audio directory with <id>.mp3 files (default: <project>/audio)")
+    ap.add_argument(
+        "--audio-dir",
+        default=None,
+        help=(
+            "Audio directory with manifest.json mappings or legacy <id>.mp3 files "
+            "(default: <project>/audio)"
+        ),
+    )
     ap.add_argument("--pptx", default=None, help="Final PPTX deck. Enables PPTX element registry and stronger cue planning.")
     ap.add_argument("--anchor-contract", default=None,
                     help="visual_anchor_contract.json from generate_cue_requirements.py. "

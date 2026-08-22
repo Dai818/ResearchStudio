@@ -8,7 +8,9 @@ description: >
   authoring to the installed `ppt-master` skill, then synthesize audio
   with `skills/paper2poster/scripts/generate_audio.py`, then delegate generic
   rendering, subtitles, timeline assembly, and strict media QA to the installed
-  `pptx2video` package.
+  `pptx2video` package. When native PowerPoint animation is requested,
+  explicitly invoke the installed `/pptx2video` skill and its standalone
+  `pptx2video render` command; never use the direct static route as a substitute.
 ---
 
 # paper2video - paper/assets/deck -> narrated MP4
@@ -23,10 +25,19 @@ paper.pdf
   -> assets/meta/sections.json + assets/meta/narration.json
   -> deck source (ppt-master / paper2slides / existing PPTX)
   -> assets/audio/*.mp3 from skills/paper2poster/scripts/generate_audio.py
-  -> raw MP4 from python -m pptx2video.render_video
+  -> choose exactly one renderer:
+       PPT Animation on  -> invoke /pptx2video -> pptx2video render <PPTX> <fresh-dir>
+       PPT Animation off -> python -m pptx2video.render_video (static attention route)
   -> timeline.json from python -m pptx2video.build_timeline
   -> video.mp4 from python -m pptx2video.add_subtitles
 ```
+
+The two renderer entry points are not interchangeable. The standalone
+`pptx2video render` command canonicalizes the downloadable PPTX and renders
+that exact file's native animation timeline. The lower-level
+`python -m pptx2video.render_video` invocation documented here is reserved for
+the static Pointer/Spotlight branch and does not satisfy the standalone
+delegation gate.
 
 The important branch-level contract is this: when a `paper2assets` package is
 available, `narration.json` is the canonical narration order. Use it for TTS,
@@ -69,6 +80,25 @@ also invoke the installed skill directly with `/pptx2video`.
 Paper2Video owns paper-specific orchestration and visual-cue preparation. The
 installed package owns the generic audio timing, video composition, subtitle,
 timeline, and media-QA modules used below.
+
+## Mandatory Render Dispatch
+
+Lock the narration and PPTX source, then select the renderer before creating
+any MP4:
+
+- If **PPT Animation is on**, first invoke the installed `/pptx2video` skill,
+  then execute its standalone `pptx2video render <pptx> <fresh-dir>` CLI. This
+  delegation is a required workflow step, not an optional implementation
+  detail. Do not substitute `python -m pptx2video.render_video`, a copied
+  `render_video.py`, static `svg_final` frames, or a hand-built ffmpeg pipeline.
+- If **PPT Animation is off**, use the static Pointer/Spotlight module route
+  documented in Steps 5-8.
+
+For the animation branch, the standalone output's `video.pptx` is both the deck
+used by that renderer and the only PPTX that may be published for download.
+Rendering an MP4 before the standalone command runs, or overwriting its
+`video.pptx` afterward, is a hard workflow failure even if a later static QA
+command exits successfully.
 
 ## Route A Output Contract
 
@@ -334,7 +364,74 @@ python skills/paper2poster/scripts/generate_audio.py \
   --outdir "$VIDEO_AUDIO"
 ```
 
-5. For highlighted video, generate PPTX-backed visual cues before rendering.
+Choose exactly one motion system before rendering:
+
+- **PPT Animation off:** use the narration-aligned Pointer/Spotlight path in
+  Steps 5-8 below.
+- **PPT Animation on:** invoke the installed `/pptx2video` skill, force Pointer
+  and Spotlight to `none`, skip the complete static Steps 5-8, and require at
+  least one supported native PowerPoint effect on every slide. Prepare the
+  source deck for the editable `paper2video_editable_pptx.v2` protocol, then
+  render it only through standalone `pptx2video`. A static-protocol bridge is a
+  hard failure in this mode.
+
+For the animation route, validate the extracted editable protocol against the
+locked PPT choices rather than trusting exporter flags: every slide needs a
+native **entrance** effect; an explicit effect such as `fade` must match every
+effect's OOXML preset; and every effect must match the requested On Click / With
+Previous / After Previous trigger. `auto`, `mixed`, and `random` may mix only
+the supported entrance preset pool. Native emphasis/`Spotlight` markers are not
+allowed in this mutually exclusive route: after standalone rendering,
+`assets/meta/editable_pptx_visual_cues.json` must be valid and have
+`cue_count: 0`. If it does not, repair the PPTX and rerender instead of silently
+delivering both motion systems.
+
+The native-animation command must target a fresh staging directory because the
+standalone CLI owns that output root:
+
+```bash
+test ! -e "$PPTX2VIDEO_STAGE"
+pptx2video render "$VIDEO_SLIDES/video_protocol_source.pptx" \
+  "$PPTX2VIDEO_STAGE" \
+  --script-json "$VIDEO_AUDIO/script.json" \
+  --resolution 1080p \
+  --voice en-US-AndrewNeural \
+  --animation-order-policy animation-pane \
+  --click-group-policy normalize \
+  --no-subtitles
+test -f "$PPTX2VIDEO_STAGE/video.pptx"
+```
+
+Do not run `python -m pptx2video.render_video` before or after this command in
+the animation branch. Standalone `pptx2video render` first normalizes the input
+into `$PPTX2VIDEO_STAGE/video.pptx`, then passes that exact normalized file to
+its native PPTX renderer. Preserve that file as the public
+`$VIDEO_OUT/video.pptx`; never replace it with the source deck or with a later
+`prepare_editable_pptx.py` result.
+
+Default native animation to **On Click**. With `normalize`, each entrance gets
+its own numbered Animation Pane step (`1, 2, 3, ...`). If a caller explicitly
+selects **With Previous** or **After Previous**, use
+`--click-group-policy preserve` instead; PowerPoint intentionally displays
+automatic-start effects as `0`, so those modes cannot promise numbered badges.
+
+Merge the fresh result into the canonical bundle without replacing the locked
+Phase-1 `assets/audio/script.json` or `assets/meta/ppt_master/` audit. Recreate
+the selected subtitle mode from `video_no_subtitles.mp4`, rebuild the canonical
+timeline, and rerun strict QA with `--require-animations`,
+`--require-animation-order-authority`,
+`$VIDEO_META/animation_manifest.json`,
+`$VIDEO_META/reports/animation_render_report.json`,
+`$VIDEO_META/reports/animation_order_authority.json`, and
+`--allow-missing-attention`. When duration is explicit, pass the same
+`--target-minutes` to this final QA. Require `frame_source: "pptx"`, non-null
+animation evidence, and `require_animations: true`; `frame_source: "svg"` is a
+hard failure. The final gate must confirm every mapped effect produced pixel
+motion, no visual-cue input was re-enabled, and the exact downloadable
+`video.pptx` still passes the editable protocol and locked effect/trigger
+choices.
+
+5. If PPT Animation is off, generate PPTX-backed visual cues before rendering.
 
 Run one cue-planning pass to locate the authored SVG anchors, inject those
 boxes into PPTX shape metadata, then run the final strict pass that requires
@@ -375,7 +472,8 @@ python skills/paper2video/scripts/generate_visual_cues.py <ppt_master_project> \
   --cue-plan-out "$VIDEO_META/visual_cue_plan.json"
 ```
 
-6. Render the video, pinning audio order to the script JSON:
+6. If PPT Animation is off, render the video, pinning audio order to the script
+JSON:
 
 ```bash
 python -m pptx2video.render_video "$VIDEO_OUT" \
@@ -391,7 +489,10 @@ python -m pptx2video.render_video "$VIDEO_OUT" \
   --frames-out "$VIDEO_SLIDES/frames"
 ```
 
-7. Burn final subtitles and place final video/deck in the normalized output.
+7. If PPT Animation is off, burn final subtitles and place the final video/deck
+in the normalized output. The animation branch already received its canonical
+`video.pptx` and MP4s from standalone `pptx2video`; do not execute this block
+over that result.
 
 ```bash
 python -m pptx2video.add_subtitles "$VIDEO_OUT" \
@@ -414,13 +515,30 @@ for timeline and QA, but stream-copies only video/audio into `video.mp4`.
 ```bash
 cp "$VIDEO_CLIPS/video_raw.mp4" "$VIDEO_OUT/video_no_subtitles.mp4"
 cp <deck.pptx> "$VIDEO_SLIDES/slides.pptx"
-cp <deck.pptx> "$VIDEO_OUT/video.pptx"
+python skills/paper2video/scripts/prepare_editable_pptx.py <deck.pptx> \
+  --script-json "$VIDEO_AUDIO/script.json" \
+  --output "$VIDEO_OUT/video.pptx" \
+  --report "$VIDEO_META/reports/editable_pptx_publication.json"
+
+python -m pptx2video.extract_editable_pptx "$VIDEO_OUT/video.pptx" \
+  --ids-from-script "$VIDEO_AUDIO/script.json" \
+  --script-out "$VIDEO_META/reports/editable_pptx_script.json" \
+  --report-out "$VIDEO_META/reports/editable_pptx_protocol.json"
 ```
 
 `$VIDEO_OUT/video.mp4` is the default playback deliverable with burned-in
 subtitles. `$VIDEO_OUT/video_no_subtitles.mp4` is also a required final
 deliverable for paper2reel and downstream editing, where subtitles are controlled
 by a separate VTT/CC toggle.
+
+`$VIDEO_SLIDES/slides.pptx` is the immutable PPT-Master/source audit copy.
+The public `$VIDEO_OUT/video.pptx` is a distinct pptx2video-format editing
+surface. Animated decks use pptx2video's native bootstrap; deliberately static
+decks keep their visual behavior and receive canonical per-slide Author Notes,
+Shape Alt Text, and `p2v:scriptBaseline` metadata through the package's public
+protocol writer. Never publish the raw source copy as `video.pptx`. Create the
+public deck before final Video QA, pass that exact file to QA, and do not replace
+or mutate it after the report is written.
 
 8. Build the unified timeline contract.
 
@@ -495,7 +613,7 @@ requested.
 
 ```bash
 python -m pptx2video.check_video_package "$VIDEO_OUT" \
-  --pptx <deck.pptx> \
+  --pptx "$VIDEO_OUT/video.pptx" \
   --script-json "$VIDEO_AUDIO/script.json" \
   --audio-dir "$VIDEO_AUDIO" \
   --frames-dir "$VIDEO_SLIDES/frames" \
@@ -522,7 +640,7 @@ PPTX-backed anchors:
 
 ```bash
 python -m pptx2video.check_video_package "$VIDEO_OUT" \
-  --pptx <deck.pptx> \
+  --pptx "$VIDEO_OUT/video.pptx" \
   --script-json "$VIDEO_AUDIO/script.json" \
   --audio-dir "$VIDEO_AUDIO" \
   --frames-dir "$VIDEO_SLIDES/frames" \
@@ -596,8 +714,10 @@ It consumes JSON with the same section contract used by
   `nova`, `shimmer`.
 
 The compositor does not care which provider produced the MP3s. Future provider
-support (edge-tts, OpenAI TTS, ElevenLabs, etc.) should only guarantee the same
-contract: one `<id>.mp3` per script section under the chosen `audio/` directory.
+support (edge-tts, OpenAI TTS, ElevenLabs, etc.) should guarantee the same
+logical contract: every script section id resolves through `audio/manifest.json`
+to one portable direct-child MP3. Legacy `<id>.mp3` files remain a supported
+fallback when no manifest mapping exists.
 
 When strict visual-attention alignment is required and Edge TTS is acceptable,
 use the bundled Edge helper because it can write word-boundary timings:
@@ -880,7 +1000,8 @@ the SRT/VTT timing sidecars required by the internal timeline and QA.
 Before calling the video done:
 
 - PPTX slide count equals the number of selected script sections.
-- Every selected section has `audio/<id>.mp3`.
+- Every selected section id resolves through `audio/manifest.json` to an existing
+  MP3 (or uses the supported legacy `audio/<id>.mp3` fallback).
 - `python -m pptx2video.render_video --audio-only-check` passes.
 - `ffprobe` reports a positive duration for the final MP4.
 - `python -m pptx2video.check_video_package --strict` passes and writes
@@ -894,6 +1015,15 @@ Before calling the video done:
 - If subtitles are requested, `python -m pptx2video.add_subtitles` uses the same
   `--start-pad`, `--pad-tail`, and `--script-json` as
   `python -m pptx2video.render_video`.
+- If PPT Animation is on, the run log contains the standalone
+  `pptx2video render` invocation before any MP4 publication; a low-level module
+  invocation alone does not satisfy this check.
+- If PPT Animation is on, `video_duration_report.json` records
+  `frame_source: "pptx"`, QA records `require_animations: true`, and the
+  animation manifest, render report, and order-authority report are all
+  non-null and pass.
+- If PPT Animation is on, the published `video.pptx` is the standalone output
+  deck and has not been overwritten after animation rendering.
 
 ## References
 

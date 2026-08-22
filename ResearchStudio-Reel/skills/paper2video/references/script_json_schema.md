@@ -25,7 +25,8 @@ also produced from paper2assets by
   `notes_to_audio.py` instead — paper2poster's path is OpenAI-TTS only.
 - **model** — defaults to `tts`. Don't set it unless the user asked for a
   specific Azure deployment.
-- **sections[*].id** — also the output filename (`audio/<id>.mp3`). For
+- **sections[*].id** — the logical audio id recorded in `audio/manifest.json`;
+  current Edge TTS output uses portable hashed physical filenames. For
   ppt-master projects, this is usually the slide stem (`01-intro`). For
   paper2assets, this is the semantic section id (`problem`, `key-result`).
   In both cases, pass the JSON to

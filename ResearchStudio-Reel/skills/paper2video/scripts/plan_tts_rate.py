@@ -18,6 +18,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from pptx2video.audio_files import load_audio_manifest_file_map, resolve_audio_path
 from pptx2video.ffmpeg import find_ffmpeg_pair
 
 SCHEMA_VERSION = "paper2video_tts_rate_plan.v1"
@@ -77,10 +78,16 @@ def load_script_ids(path: Path) -> list[str]:
 
 def speech_seconds_from_audio(script_json: Path, audio_dir: Path) -> tuple[float, list[dict[str, Any]]]:
     ffmpeg, ffprobe = find_ffmpeg_pair(required=False, component="plan_tts_rate")
+    audio_file_map = load_audio_manifest_file_map(audio_dir)
     details = []
     total = 0.0
     for sid in load_script_ids(script_json):
-        path = audio_dir / f"{sid}.mp3"
+        path = resolve_audio_path(
+            audio_dir,
+            sid,
+            file_map=audio_file_map,
+            allow_legacy=True,
+        )
         if not path.is_file():
             sys.exit(f"[plan_tts_rate] missing audio for section {sid}: {path}")
         seconds = probe_duration(path, ffmpeg, ffprobe)

@@ -16,8 +16,10 @@ python -m playwright install chromium
 pptx2video --version
 ```
 
-The skill can be invoked directly as `/pptx2video`. Paper2Video uses the same
-installed public CLI and has no repository-relative source path.
+For every native-animation video, Paper2Video must explicitly invoke the
+installed `/pptx2video` skill and then execute its public CLI. Calling a
+low-level module from the same Python package does not satisfy this delegation
+contract. Paper2Video has no repository-relative runtime source path.
 
 Verify Python, native rendering, and SVG browser dependencies:
 
@@ -33,6 +35,10 @@ pptx2video render <deck.pptx> <new-video-bundle> --resolution 1080p
 
 The output directory must not already exist. Treat a zero exit status as valid
 only because the standalone CLI itself requires strict QA with zero errors and
-zero warnings. For authoring protocol, conflict resolution, and advanced flags,
-use the installed `/pptx2video` skill and its references in the standalone
-repository.
+zero warnings. For native animation, publish the CLI output's `video.pptx`; it
+is the normalized deck used by the renderer. Never publish the input deck over
+it, and never replace the CLI with `python -m pptx2video.render_video`, which is
+a lower-level module that bypasses the standalone protocol orchestration and
+its complete QA contract. For authoring protocol, conflict resolution, and
+advanced flags, use the installed `/pptx2video` skill and its references in the
+standalone repository.
