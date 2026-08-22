@@ -22,6 +22,13 @@ from pathlib import Path
 from typing import Any
 
 
+PAPER2VIDEO_SCRIPTS = Path(__file__).resolve().parents[2] / "paper2video" / "scripts"
+if str(PAPER2VIDEO_SCRIPTS) not in sys.path:
+    sys.path.insert(0, str(PAPER2VIDEO_SCRIPTS))
+
+from section_mapping_contract import invalid_timeline_sections, normalize_id  # noqa: E402
+
+
 VIEWER_VERSION = "section_modal.v2"
 TEMPLATE_VERSION = "attention_golden_section_modal.v1"
 MEDIA_DIR = "assets/media"
@@ -378,7 +385,9 @@ def ensure_slide_targets(
 ) -> None:
     """Keep the viewer-facing `slides` field in target-object form."""
     if slide_targets_are_objects(sec):
-        return
+        existing = [int(item["slide_index"]) for item in sec["slides"]]
+        if existing == indices:
+            return
     targets: list[dict[str, Any]] = []
     for idx in indices:
         slide = alignment_slides.get(idx, {})
@@ -435,8 +444,34 @@ def main() -> int:
     alignment["viewer_version"] = VIEWER_VERSION
     alignment["template_version"] = TEMPLATE_VERSION
 
-    timeline_sections = {str(sec.get("id")): sec for sec in timeline.get("sections", []) if isinstance(sec, dict)}
-    slides_by_index = {int(slide["index"]): slide for slide in timeline.get("slides", []) if isinstance(slide, dict) and slide.get("index") is not None}
+    required_section_ids = [
+        normalize_id(section.get("id"))
+        for section in alignment["sections"]
+        if isinstance(section, dict) and normalize_id(section.get("id")) not in {"", "title"}
+    ]
+    invalid_sections = invalid_timeline_sections(timeline, required_section_ids)
+    if invalid_sections:
+        details = "; ".join(
+            f"{section_id} ({reason})"
+            for section_id, reason in invalid_sections.items()
+        )
+        sys.exit(
+            "[timeline_media] Reel timeline has invalid canonical section "
+            "mappings: "
+            + details
+            + ". Run Paper2Video build_reel_timeline.py, then rerun Video QA; "
+            "the PPTX, narration, subtitles, and MP4 do not need to be regenerated."
+        )
+    timeline_sections = {
+        normalize_id(sec.get("id")): sec
+        for sec in timeline.get("sections", [])
+        if isinstance(sec, dict) and normalize_id(sec.get("id"))
+    }
+    slides_by_index = {
+        int(slide["index"]): slide
+        for slide in timeline.get("slides", [])
+        if isinstance(slide, dict) and slide.get("index") is not None
+    }
     alignment_slides = {
         int(slide["index"]): slide
         for slide in alignment.get("slides", [])
@@ -465,7 +500,7 @@ def main() -> int:
         if not isinstance(sec, dict):
             continue
         sid = str(sec.get("id") or "")
-        if sid == "title":
+        if normalize_id(sid) == "title":
             start = 0.0
             end = float(timeline.get("actual_seconds") or max(float(s["segment"]["end"]) for s in slides_by_index.values()))
             sec["segment"] = {"start": round(start, 3), "end": round(end, 3), "slides": all_slide_indices}
@@ -477,9 +512,12 @@ def main() -> int:
             sec["clip_seconds"] = round(end - start, 3)
             sec["slide_segments"] = build_slide_segments(slides_by_index, all_slide_indices, start)
             continue
-        timeline_sec = timeline_sections.get(sid)
+        timeline_sec = timeline_sections.get(normalize_id(sid))
         if not timeline_sec:
-            continue
+            raise SystemExit(
+                "[timeline_media] validated canonical section disappeared during lookup: "
+                f"{sid}. Rebuild the sealed timeline before encoding media."
+            )
         indices = [int(i) for i in timeline_sec.get("slide_indices", [])]
         start = float(timeline_sec["start"])
         end = float(timeline_sec["end"])
@@ -524,7 +562,7 @@ def main() -> int:
         for sec in alignment["sections"]:
             if not isinstance(sec, dict) or not sec.get("clip"):
                 continue
-            if sec.get("id") == "title":
+            if normalize_id(sec.get("id")) == "title":
                 out = viewer_dir / str(sec["clip"])
                 out.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(video_path, out)
@@ -539,7 +577,10 @@ def main() -> int:
             slide_indices = slide_indices_for_media(sec)
             slide_clips = [media_dir / "slide_clips" / f"slide-{idx:02d}.mp4" for idx in slide_indices]
             if not slide_clips:
-                continue
+                raise SystemExit(
+                    "[timeline_media] no slide clips mapped for canonical "
+                    f"section {sec.get('id')}"
+                )
             out = viewer_dir / str(sec["clip"])
             compose_section_clip(args.ffmpeg, slide_clips, out, max(0.0, args.section_tail_seconds))
             if cues:

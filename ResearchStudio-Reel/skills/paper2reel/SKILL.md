@@ -226,9 +226,16 @@ The script refuses `<video_outdir>/video.mp4` by default because that file
 is normally burned-in with subtitles. Passing it into `paper2reel` would
 double-render text when the user turns on CC.
 
-`timeline.json` must already contain the explicit section mapping. If the deck
-uses slide ids instead of canonical poster ids, build the timeline with
-`python -m pptx2video.build_timeline --section-map ...` first.
+`timeline.json` must already contain the explicit section mapping.
+Paper2Video's `build_reel_timeline.py` must create the map, pass it to the
+external `pptx2video.build_timeline` module, and seal the result before Video
+QA. After strict timeline-aware QA passes, Paper2Video must also create
+`assets/meta/reports/video_qa_acceptance.json`. The deterministic Reel
+bootstrap is read-only here: before encoding any section clips, it verifies
+that the map, final script, canonical sections, timeline, mapping receipt, QA
+report, and acceptance receipt still agree. A mapping-only repair does not
+regenerate the PPTX, narration, subtitles, or MP4, but Video QA must be rerun
+and acceptance resealed after the repaired timeline is sealed.
 
 ## Required Hard Gate
 
@@ -345,7 +352,8 @@ Then follow its stage report:
   blog QA gate.
 - If `paper2video` is missing, run the complete `paper2video` skill, including
   ppt-master, audio, timeline, captions, visual highlights, `video.mp4`,
-  `video_no_subtitles.mp4`, `video.pptx`, and the video QA gate.
+  `video_no_subtitles.mp4`, `video.pptx`, the strict video QA gate, and the
+  Reel-only QA acceptance receipt tied to the sealed timeline.
 - When all upstream stages pass, let the helper assemble the reel:
 
   ```bash
@@ -389,15 +397,18 @@ Prefer explicit section ids from `paper2assets`:
 - `takeaway`
 - paper-specific custom ids such as `failure-modes-limitations`
 
-For slides, pass a `script.json` when available. The script's `sections[*].id`
-and order provide slide identity without embedding metadata in the PPTX.
+For slides, pass the final `script.json`. Its `sections[*].id` and order pair
+narration with slides; for HF/Reel, its `sections[*].canonical_section_ids`
+must also exactly match the sealed canonical map. The builder passes
+`assets/meta/section_slide_map.json` through to the base viewer so the viewer
+and timeline cannot silently use different mappings.
 
 If automatic slide matching is weak, pass an override JSON:
 
 ```json
 {
   "method": [4, 5],
-  "key-result": [7, 9],
+  "key-result": [7, 8, 9],
   "takeaway": [10]
 }
 ```
