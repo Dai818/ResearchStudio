@@ -10,8 +10,18 @@ also produced from paper2assets by
   "voice": "alloy",          // optional; overrides cfg default. OpenAI TTS voices only.
   "model": "tts",            // optional; usually leave at "tts".
   "sections": [
-    {"id": "01-intro",     "heading": "Introduction",   "text": "Welcome..."},
-    {"id": "02-method",    "heading": "Method",         "text": "We propose..."},
+    {
+      "id": "01-intro",
+      "heading": "Introduction",
+      "text": "Welcome...",
+      "canonical_section_ids": ["problem", "motivation"]
+    },
+    {
+      "id": "02-method",
+      "heading": "Method",
+      "text": "We propose...",
+      "canonical_section_ids": ["contribution", "method"]
+    },
     ...
   ]
 }
@@ -37,6 +47,16 @@ also produced from paper2assets by
   syntax (`**bold**`, `` `code` ``, list bullets) is read literally by the
   TTS, which sounds robotic. `notes_to_script.py` strips markdown before
   emitting the JSON; if you assemble the JSON by hand, do the same.
+- **sections[*].canonical_section_ids** — ResearchStudio mapping metadata. It
+  is ignored by TTS and the generic `pptx2video` renderer. It is optional for
+  standalone Video, but mandatory in the **final** HF/Reel script produced
+  after the creative page roster is locked. It declares which ids from
+  `assets/meta/sections.json` each slide serves. Overlap is intentional: one
+  slide may cover both `contribution` and `method`, and several consecutive
+  slides may declare `method`. Materialize it from the explicit
+  `section_slide_map.json` with `notes_to_script.py` and run the no-write Reel
+  timeline preflight before PPTX export, TTS, or rendering. The contract never
+  guesses from prose similarity or slide order.
 
 ## Gotchas
 
@@ -52,7 +72,10 @@ also produced from paper2assets by
 - **One section ~= one slide ~= one MP3.** Don't try to merge multiple slides
   into one section to save TTS calls — Stage 3's frame/audio pairing
   assumes 1-to-1.
-- **Skipped slides are fine for divider/title slides** with no narration.
+- **Standalone divider/title slides may be skipped** when the renderer also
+  skips them. A final HF/Reel plan may not skip any P01-style note: dropping
+  even an unmapped decorative page would renumber later slide identities.
+  Give every final page a real narration note.
 
 ## Duration planning sidecar
 

@@ -36,6 +36,15 @@ STATUS_RAN = "RAN"
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 SCRIPTS_DIR = REPO_ROOT / "skills" / "paper2reel" / "scripts"
+PAPER2VIDEO_SCRIPTS = REPO_ROOT / "skills" / "paper2video" / "scripts"
+if str(PAPER2VIDEO_SCRIPTS) not in sys.path:
+    sys.path.insert(0, str(PAPER2VIDEO_SCRIPTS))
+
+from section_mapping_contract import (  # noqa: E402
+    SectionMappingError,
+    validate_video_qa_acceptance,
+)
+
 PAPER2ASSETS_BUILD = REPO_ROOT / "skills" / "paper2assets" / "scripts" / "build_package.py"
 BUILD_VIEWER = SCRIPTS_DIR / "build_poster_slides_view.py"
 BUILD_MEDIA = SCRIPTS_DIR / "build_section_media_from_timeline.py"
@@ -235,6 +244,15 @@ def video_status(bundle_dir: Path) -> StageStatus:
     if resolve_slides_dir(bundle_dir) is None:
         missing.append("assets/slides/frames/*.png")
     if not missing:
+        try:
+            validate_video_qa_acceptance(bundle_dir)
+        except SectionMappingError as exc:
+            return StageStatus(
+                "paper2video",
+                STATUS_BLOCKED,
+                missing=["assets/meta/reports/video_qa_acceptance.json"],
+                message=f"Reel Video QA acceptance is missing or stale: {exc}",
+            )
         return StageStatus("paper2video", STATUS_PASS)
     return StageStatus(
         "paper2video",
@@ -325,6 +343,10 @@ def build_viewer_command(
     ]
     optional_pairs = [
         ("--script-json", bundle_dir / "assets" / "audio" / "script.json"),
+        (
+            "--section-slide-map",
+            bundle_dir / "assets" / "meta" / "section_slide_map.json",
+        ),
         ("--blog-outline-en", bundle_dir / "assets" / "meta" / "outline_en.json"),
         ("--blog-outline-zh", bundle_dir / "assets" / "meta" / "outline_zh.json"),
         ("--blog-figures-dir", bundle_dir / "assets" / "figures"),
@@ -491,6 +513,20 @@ def build_reel(
     slides_dir = resolve_slides_dir(bundle_dir)
     if slides_dir is None:
         raise SystemExit("Cannot build reel: no slide frames found under assets/slides/frames or assets/slides.")
+    if not dry_run:
+        try:
+            qa_acceptance = validate_video_qa_acceptance(bundle_dir)
+        except SectionMappingError as exc:
+            raise SystemExit(
+                "Cannot build reel: the passed Video QA acceptance "
+                f"is missing or stale: {exc}. Repair the mapping in Paper2Video, "
+                "rebuild timeline metadata, rerun strict Video QA, and reseal before Reel."
+            ) from exc
+        print(
+            "[paper2reel/bootstrap] verified passed Video QA for sealed timeline "
+            f"{str(qa_acceptance.get('timeline_sha256') or '')[:12]}",
+            flush=True,
+        )
     resolved_ffmpeg = resolve_executable(ffmpeg)
     if resolved_ffmpeg is None and not dry_run:
         raise SystemExit(

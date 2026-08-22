@@ -16,7 +16,7 @@ A complete shared v2 bundle containing:
 
 - `poster.html`, `poster.pdf`, `poster.png`, `poster.pptx` from `paper2poster`;
 - `blog_zh.docx`, `blog_en.docx` from `paper2blog`;
-- `video.mp4`, `video_no_subtitles.mp4`, `video.pptx`, timeline, captions, and slide frames from `paper2video`;
+- `video.mp4`, `video_no_subtitles.mp4`, `video.pptx`, a sealed canonical timeline, its passed-QA acceptance receipt, captions, and slide frames from `paper2video`;
 - `manifest.json` and `assets/meta/sections.json` from `paper2assets`.
 
 If the user invokes `paper2reel` with a PDF, arXiv/link input, or an incomplete bundle, the skill must inspect the bundle and complete the missing upstream stages through their full workflows before assembling the reel.

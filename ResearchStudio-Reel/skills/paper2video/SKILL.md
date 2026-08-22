@@ -25,6 +25,7 @@ paper.pdf
   -> assets/audio/*.mp3 from skills/paper2poster/scripts/generate_audio.py
   -> raw MP4 from python -m pptx2video.render_video
   -> timeline.json from python -m pptx2video.build_timeline
+     (HF/Reel adds the map-first ResearchStudio wrapper)
   -> video.mp4 from python -m pptx2video.add_subtitles
 ```
 
@@ -226,6 +227,21 @@ python skills/paper2video/scripts/assets_to_script.py "$PAPER_ASSETS" \
   --notes-dir "$VIDEO_META/notes"
 ```
 
+If this paper2assets-derived section list is itself the **final** HF/Reel slide
+roster, add `--reel`. It requires every id in `sections.json`, rejects
+`--duration-section-mode auto`, and writes `canonical_section_ids`; a partial
+`--ids` list is not accepted. For the normal creative ppt-master route, this
+command is only a planning seed: omit `--reel`, combine sections deliberately
+in the page roster, then use the final creative identity gate below. Standalone
+Video also omits `--reel` and keeps the external script/timeline route
+unchanged.
+
+```bash
+# HF Daily / Paper2Reel only, when these are the final 1:1 slides
+python skills/paper2video/scripts/assets_to_script.py "$PAPER_ASSETS" \
+  --reel --out "$VIDEO_AUDIO/script.json" --notes-dir "$VIDEO_META/notes"
+```
+
 3. Create or provide a PPTX whose slide order matches the script sections.
 This can come from `ppt-master`, a future `paper2slides`, or a user-provided
 deck. The video compositor only requires a PPTX plus matching MP3s, but the
@@ -325,6 +341,48 @@ Anchor contract for ppt-master:
 - Prefer anchors that survive in both `svg_final` and the exported PPTX. The
   video raster frames are rendered from `svg_final` when available, while the
   PPTX remains the editable deliverable and geometry audit source.
+
+### HF/Reel final creative slide-identity gate
+
+This gate is only for HF Daily / Paper2Reel. Standalone Video does not use it.
+New ppt-master projects commonly use creative page ids such as `P01`-`P14`, so
+the earlier paper2assets script is only a planning seed and must not be treated
+as the final slide script.
+
+When the ppt-master page roster is locked, author
+`$VIDEO_META/section_slide_map.json` in the same session. It is an explicit
+creative decision: map every id in `sections.json` to the final page id(s), and
+give each canonical section one continuous range. Overlap is allowed; gaps such
+as `[7, 9]` are not. Do not infer this file from prose or page order.
+
+After `total_md_split.py`, but before `finalize_svg.py`, PPTX export, TTS, or
+video rendering, materialize the final P01-style script and run the no-write
+preflight:
+
+```bash
+python skills/paper2video/scripts/notes_to_script.py <ppt_master_project> \
+  --reel-canonical-sections "$VIDEO_META/sections.json" \
+  --reel-section-map "$VIDEO_META/section_slide_map.json" \
+  --out "$VIDEO_AUDIO/script.json"
+
+python skills/paper2video/scripts/build_reel_timeline.py --validate-only \
+  --canonical-sections "$VIDEO_META/sections.json" \
+  --script-json "$VIDEO_AUDIO/script.json" \
+  --map-out "$VIDEO_META/section_slide_map.json"
+```
+
+The first command carries the explicit map into final
+`sections[*].canonical_section_ids`; the second command writes nothing. If
+either fails, stay in the same generation session, repair only the named map or
+script entries, and rerun the preflight. Do not end the HF attempt and do not
+start PPTX/TTS/render work while the preflight is red. Regenerate cue
+requirements from this final script and repair any affected SVG anchors before
+finalizing the deck.
+
+In Reel mode, `notes_to_script.py` also rejects the whole final plan if even one
+P01-style note is shorter than `--min-chars`. It must never drop that page and
+renumber the remaining script. Add real narration to the named page and rerun;
+do not lower the threshold to preserve an empty final slide.
 
 4. Generate audio:
 
@@ -429,8 +487,18 @@ windows, subtitle cues, and visual-highlight targets. Downstream
 paper2reel must consume this file instead of guessing section start/end
 times from the final MP4.
 
+Standalone Video calls `python -m pptx2video.build_timeline` directly and keeps
+the external package's default behavior. Only an HF Daily / Paper2Reel job uses
+the ResearchStudio wrapper below. The wrapper first validates the final script
+metadata, builds the canonical-only grouped map, passes that exact map to
+`pptx2video.build_timeline`, adds slide-level canonical ids, and seals the
+map/timeline digests before Video QA runs. It never renders or modifies the
+PPTX, audio, captions, or MP4, and an external failure leaves the previous
+accepted mapping bundle untouched.
+
 ```bash
-python -m pptx2video.build_timeline \
+python skills/paper2video/scripts/build_reel_timeline.py \
+  --canonical-sections "$VIDEO_META/sections.json" \
   --script-json "$VIDEO_AUDIO/script.json" \
   --duration-report "$VIDEO_META/video_duration_report.json" \
   --visual-cue-plan "$VIDEO_META/visual_cue_plan.json" \
@@ -438,15 +506,17 @@ python -m pptx2video.build_timeline \
   --captions-vtt "$VIDEO_CAPTIONS/video.vtt" \
   --audio-dir "$VIDEO_AUDIO" \
   --video "$VIDEO_OUT/video_no_subtitles.mp4" \
-  --section-map "$VIDEO_META/section_slide_map.json" \
+  --map-out "$VIDEO_META/section_slide_map.json" \
+  --mapping-report-out "$VIDEO_META/section_mapping_report.json" \
   --out "$VIDEO_META/timeline.json"
 ```
 
-`--section-map` is optional only when the script ids already are the canonical
-paper2assets section ids. When a ppt-master deck uses slide-specific ids such
-as `03_sequence_evolution`, pass an explicit map so poster sections, slides,
-blog blocks, audio, subtitles, and visual cues share the same section ids.
-Prefer the grouped form when poster sections overlap:
+For a Paper2Reel job the final script's `canonical_section_ids` and the explicit
+map must agree exactly. A missing, conflicting, or ambiguous identity stops
+before the external process with a targeted repair message; content similarity
+and slide order are never used as publishable guesses. The raw grouped map remains compatible with
+`pptx2video` 0.5.x and supports overlapping canonical sections, while each
+individual section must use one continuous slide range:
 
 ```json
 {
@@ -546,6 +616,56 @@ python -m pptx2video.check_video_package "$VIDEO_OUT" \
   --require-subtitles \
   --require-word-timings \
   --out "$VIDEO_META/reports/video_qa_report.json"
+```
+
+For HF Daily / Paper2Reel only, seal acceptance immediately after the strict QA
+command exits successfully. This receipt binds the passed QA report to the
+already sealed timeline; Paper2Reel refuses a missing or stale receipt.
+
+```bash
+python skills/paper2video/scripts/seal_reel_video_qa.py "$VIDEO_OUT" \
+  --qa-report "$VIDEO_META/reports/video_qa_report.json" \
+  --out "$VIDEO_META/reports/video_qa_acceptance.json"
+```
+
+For the HF Portal, sealing is backend-owned rather than agent memory. Immediately
+after `validate_reel_stage(out_dir, "paper2video")` returns a passing fresh QA
+report, the backend must synchronously run this exact per-job skill command and
+must not mark the Video stage `PASS` if it exits nonzero:
+
+```python
+seal_script = (
+    Path(workdir) / ".claude" / "skills" / "paper2video" /
+    "scripts" / "seal_reel_video_qa.py"
+)
+subprocess.run(
+    [
+        sys.executable,
+        str(seal_script),
+        str(out_dir),
+        "--qa-report",
+        str(Path(out_dir) / "assets/meta/reports/video_qa_report.json"),
+        "--out",
+        str(Path(out_dir) / "assets/meta/reports/video_qa_acceptance.json"),
+    ],
+    check=True,
+)
+```
+
+This ordering is part of the contract: the seal command independently rejects
+a failed, stale, or pre-timeline QA report. It snapshots content hashes for
+every bundle-contained file/directory named by the QA report; Paper2Reel later
+rehashes those inputs, so replacing an MP4, PPTX, script, frame, caption, or
+other inspected artifact invalidates acceptance. Non-Portal callers use the
+shell command above after strict QA.
+
+Immediately before Reel assembly (including after the Portal's Blog stage),
+revalidate the existing receipt without rewriting it:
+
+```bash
+python skills/paper2video/scripts/seal_reel_video_qa.py "$VIDEO_OUT" \
+  --validate-only \
+  --out "$VIDEO_META/reports/video_qa_acceptance.json"
 ```
 
 The gate must pass before delivery. If it fails, fix the deck/script/audio/cues
@@ -844,11 +964,13 @@ Strict gate repair loop:
 mode fails, then exits non-zero. That is intentional: diagnostics exist for
 repair, while downstream rendering is still blocked until the gate passes.
 
-After a highlighted render, run `python -m pptx2video.build_timeline` with the same
+After a highlighted render, build the timeline from the same
 `visual_cue_plan.json`, `visual_cues.json`, `duration_report.json`, script, and
-subtitle VTT. This is what binds every spoken chunk to its audio time, subtitle
-cue, and visual target. Do not let downstream tools cut video by ad-hoc
-timestamps that are not derived from the timeline.
+subtitle VTT. Standalone Video calls `python -m pptx2video.build_timeline`
+directly. HF Daily / Paper2Reel calls `scripts/build_reel_timeline.py`; its
+already-validated explicit map binds every spoken chunk to its audio time,
+subtitle cue, and visual target before Video QA. Do not let downstream tools
+cut video by ad-hoc timestamps that are not derived from the timeline.
 
 For section-level playback in paper2reel, build section media from
 complete slide clips and append a short silent freeze tail. This avoids abrupt
@@ -891,6 +1013,13 @@ Before calling the video done:
   --require-word-timings`.
 - `timeline.json` exists and every chunk has the expected audio window,
   subtitle cues, and accepted visual cue before paper2reel consumes it.
+- For a Reel job, `assets/meta/section_slide_map.json` covers every id in
+  `assets/meta/sections.json`, `section_mapping_report.json` records the source
+  of each mapping, and timeline `slides[*].canonical_section_ids` agrees with
+  the map.
+- For a Reel job, strict timeline-aware Video QA passed after that timeline was
+  sealed, and `assets/meta/reports/video_qa_acceptance.json` validates against
+  the current timeline, mapping receipt, and QA report.
 - If subtitles are requested, `python -m pptx2video.add_subtitles` uses the same
   `--start-pad`, `--pad-tail`, and `--script-json` as
   `python -m pptx2video.render_video`.

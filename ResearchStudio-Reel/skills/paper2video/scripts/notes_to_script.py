@@ -36,6 +36,15 @@ import sys
 from pathlib import Path
 
 from duration_planner import build_duration_rewrite_request, plan_script_sections
+from section_mapping_contract import (
+    SectionMappingError,
+    canonical_section_records,
+    derive_section_mapping,
+    normalize_existing_mapping,
+    read_json,
+    script_slide_records,
+    validate_final_script_mapping,
+)
 
 VOICE_CHOICES = ("alloy", "echo", "fable", "onyx", "nova", "shimmer")
 
@@ -194,6 +203,42 @@ def load_rewrite_texts(path: Path) -> dict[str, str]:
     return out
 
 
+def apply_reel_mapping(
+    sections: list[dict[str, object]],
+    canonical_path: Path,
+    map_path: Path,
+) -> list[dict[str, object]]:
+    """Carry an explicit creative page plan into the final P01-style script."""
+    canonical = canonical_section_records(read_json(canonical_path))
+    canonical_ids = {section["id"] for section in canonical}
+    slides = script_slide_records({"sections": sections})
+    existing = normalize_existing_mapping(
+        read_json(map_path),
+        slides,
+        allowed_section_ids=canonical_ids,
+    )
+    mapping, _report = derive_section_mapping(
+        canonical,
+        slides,
+        existing_mapping=existing,
+    )
+    reverse: dict[int, list[str]] = {index: [] for index in range(1, len(slides) + 1)}
+    for section in canonical:
+        for index in mapping[section["id"]]:
+            reverse[index].append(section["id"])
+    annotated = []
+    for index, section in enumerate(sections, start=1):
+        item = dict(section)
+        item["canonical_section_ids"] = reverse[index]
+        annotated.append(item)
+    validate_final_script_mapping(
+        canonical,
+        script_slide_records({"sections": annotated}),
+        mapping,
+    )
+    return annotated
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
     ap.add_argument("project_path", help="ppt-master project root (contains notes/, svg_output/, exports/)")
@@ -233,7 +278,26 @@ def main() -> int:
     ap.add_argument("--allow-extractive-duration-draft", action="store_true",
                     help="Experimental only: allow old sentence-boundary extractive drafts "
                          "instead of requiring semantic rewrite.")
+    ap.add_argument(
+        "--reel-canonical-sections",
+        type=Path,
+        help="HF/Reel-only sections.json used to validate final creative slide identities.",
+    )
+    ap.add_argument(
+        "--reel-section-map",
+        type=Path,
+        help="HF/Reel-only explicit grouped map from canonical ids to final P01-style slides.",
+    )
     args = ap.parse_args()
+
+    reel_paths = (args.reel_canonical_sections, args.reel_section_map)
+    if any(reel_paths) and not all(reel_paths):
+        ap.error("--reel-canonical-sections and --reel-section-map must be used together")
+    if all(reel_paths) and args.duration_section_mode == "auto":
+        ap.error(
+            "HF/Reel final scripts reject --duration-section-mode auto; use keep so "
+            "the explicit slide plan cannot change"
+        )
 
     project_path = Path(args.project_path).resolve()
     if not project_path.is_dir():
@@ -242,7 +306,6 @@ def main() -> int:
     md_files = collect_notes(project_path)
 
     out_path = Path(args.out) if args.out else project_path / "audio" / "script.json"
-    out_path.parent.mkdir(parents=True, exist_ok=True)
 
     sections = []
     skipped = []
@@ -259,6 +322,14 @@ def main() -> int:
             "heading": heading,
             "text": body,
         })
+
+    if all(reel_paths) and skipped:
+        sys.exit(
+            "[notes_to_script] final HF/Reel slide plan cannot skip short or empty "
+            "notes because that would renumber the P01-style slides: "
+            + ", ".join(skipped)
+            + ". Add real narration to every final page, then rerun the mapping preflight."
+        )
 
     if not sections:
         sys.exit("[notes_to_script] no usable notes survived (all under min-chars)."
@@ -280,6 +351,16 @@ def main() -> int:
         )
     except ValueError as exc:
         sys.exit(f"[notes_to_script] duration planning failed: {exc}")
+
+    if all(reel_paths):
+        try:
+            sections = apply_reel_mapping(
+                sections,
+                args.reel_canonical_sections.resolve(),
+                args.reel_section_map.resolve(),
+            )
+        except SectionMappingError as exc:
+            sys.exit(f"[notes_to_script] invalid final Reel slide plan: {exc}")
 
     payload = {"voice": args.voice, "model": args.model, "sections": sections}
     if duration_plan is not None and duration_plan.get("status") == "needs_script_rewrite":
@@ -310,6 +391,7 @@ def main() -> int:
             f"(status={duration_plan.get('status')}); adjust the semantic rewrite before TTS."
         )
 
+    out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
 
     print(f"[notes_to_script] wrote {len(sections)} sections to {out_path}")

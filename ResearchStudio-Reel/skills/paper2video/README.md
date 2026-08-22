@@ -77,7 +77,7 @@ From a Claude Code session:
 > /pptx2video ./edited.pptx
 ```
 
-The final package is not complete until `video.mp4`, `video_no_subtitles.mp4`, `video.pptx`, `assets/meta/timeline.json`, and the video QA report are all present.
+The final package is not complete until `video.mp4`, `video_no_subtitles.mp4`, `video.pptx`, `assets/meta/timeline.json`, and the video QA report are all present. HF/Reel jobs also require the Reel-only QA acceptance receipt tied to the sealed timeline.
 
 ## How it works
 
@@ -87,8 +87,8 @@ The final package is not complete until `video.mp4`, `video_no_subtitles.mp4`, `
 4. **Generate audio** with the shared `paper2poster/scripts/generate_audio.py` synthesizer, preserving one MP3 per script section.
 5. **Build visual cue contracts** so important slide regions are anchored to narration chunks.
 6. **Delegate rendering and subtitles** to `python -m pptx2video.render_video` and `python -m pptx2video.add_subtitles`; the public MP4 may use burned, soft, bottom-bar, or disabled captions while the raw compatibility render remains available to downstream Paper2Reel.
-7. **Delegate timeline metadata** to `python -m pptx2video.build_timeline` so `paper2reel` can map poster sections, slide thumbnails, subtitles, and video seek times.
-8. **Delegate strict media QA** to `python -m pptx2video.check_video_package`.
+7. **Delegate timeline metadata** to `python -m pptx2video.build_timeline`. Only HF/Reel jobs use `scripts/build_reel_timeline.py` to add and seal the canonical section map first.
+8. **Delegate strict media QA** to `python -m pptx2video.check_video_package`; after it passes, HF/Reel jobs seal the QA acceptance receipt.
 
 ## Visual attention cues
 
@@ -106,6 +106,9 @@ Duration is controlled before audio is synthesized. `assets_to_script.py` / `not
 scripts/
 ├── assets_to_script.py          # paper2assets narration -> video script + duration plan
 ├── notes_to_script.py           # ppt-master notes -> video script
+├── section_mapping_contract.py  # canonical section map derivation + receipt validation
+├── build_reel_timeline.py       # map-first wrapper around external timeline builder
+├── seal_reel_video_qa.py        # Reel-only passed-QA receipt for the sealed timeline
 ├── generate_cue_requirements.py # script -> visual anchor contract for ppt-master
 ├── generate_visual_cues.py      # deck/script/timings -> positioned highlight cues
 └── inject_pptx_anchors.py       # preserve cue anchors inside editable PPTX
@@ -115,7 +118,8 @@ The generic runtime is not owned or vendored by this skill. Install
 `pptx2video`, then invoke `python -m pptx2video.generate_edge_audio`,
 `python -m pptx2video.render_video`,
 `python -m pptx2video.add_subtitles`,
-`python -m pptx2video.build_timeline`, and
+`python -m pptx2video.build_timeline` (directly for standalone Video, through
+the map-first wrapper for HF/Reel), and
 `python -m pptx2video.check_video_package`.
 
 ## Requirements

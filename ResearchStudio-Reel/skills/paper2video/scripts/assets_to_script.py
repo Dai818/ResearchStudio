@@ -173,6 +173,11 @@ def main() -> int:
     ap.add_argument("--ids", default=None,
                     help="Comma-separated section ids to include, in slide order. "
                          "Default: narration.json order.")
+    ap.add_argument(
+        "--reel",
+        action="store_true",
+        help="HF/Reel-only: require complete canonical coverage and emit canonical_section_ids.",
+    )
     ap.add_argument("--exclude-title", action="store_true",
                     help="Drop the title narration entry when the deck has no title slide.")
     ap.add_argument("--voice", choices=VOICE_CHOICES, default=None,
@@ -223,6 +228,23 @@ def main() -> int:
 
     ids = [part.strip() for part in args.ids.split(",") if part.strip()] if args.ids else None
     selected = select_sections(narration, ids, args.exclude_title)
+    if args.reel:
+        if not sections_by_id:
+            sys.exit("[assets_to_script] --reel requires assets/meta/sections.json")
+        if args.duration_section_mode == "auto":
+            sys.exit(
+                "[assets_to_script] --reel rejects --duration-section-mode auto; "
+                "use keep so canonical slide coverage cannot be dropped"
+            )
+        selected_ids = {str(section.get("id") or "") for section in selected}
+        missing = sorted(set(sections_by_id) - selected_ids)
+        if missing:
+            sys.exit(
+                "[assets_to_script] --reel final slides do not cover every canonical "
+                "section from sections.json: " + ", ".join(missing) + ". Use a complete "
+                "final slide roster, or keep this as a planning seed and apply the "
+                "explicit map to the final creative notes with notes_to_script.py."
+            )
 
     script_sections = []
     for sec in selected:
@@ -230,11 +252,17 @@ def main() -> int:
         text = plain_text(str(sec.get("text") or ""))
         if not text:
             sys.exit(f"[assets_to_script] selected section has empty narration text: {sid}")
-        script_sections.append({
+        script_section = {
             "id": sid,
             "heading": str(sec.get("heading") or sid),
             "text": text,
-        })
+        }
+        # This field is ignored by TTS and the generic renderer. It is the
+        # explicit cross-skill identity consumed by section_mapping_contract.py
+        # when Paper2Reel needs canonical clips.
+        if args.reel and sid in sections_by_id:
+            script_section["canonical_section_ids"] = [sid]
+        script_sections.append(script_section)
 
     rewrite_texts = load_rewrite_texts(Path(args.duration_rewrite_in).resolve()) if args.duration_rewrite_in else None
     try:
@@ -252,6 +280,18 @@ def main() -> int:
         )
     except ValueError as exc:
         sys.exit(f"[assets_to_script] duration planning failed: {exc}")
+    if args.reel:
+        covered = {
+            section_id
+            for section in script_sections
+            for section_id in section.get("canonical_section_ids", [])
+        }
+        missing = sorted(set(sections_by_id) - covered)
+        if missing:
+            sys.exit(
+                "[assets_to_script] Reel duration planning removed canonical coverage: "
+                + ", ".join(missing)
+            )
 
     out_path = Path(args.out).resolve() if args.out else bundle_subdir(assets_dir, "audio", create=True) / "script.json"
     if duration_plan is not None and duration_plan.get("status") == "needs_script_rewrite":
