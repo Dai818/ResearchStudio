@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import tempfile
 from datetime import datetime, timezone
@@ -28,6 +29,8 @@ VIDEO_QA_SCHEMA = "paper2video_qa.v1"
 QA_ACCEPTANCE_SCHEMA = "paper2video_reel_qa_acceptance.v3"
 QA_INPUTS_SCHEMA = "paper2video_qa_inputs.v1"
 NON_BLOCKING_WARNING_CODES = frozenset({"audio_extra_files"})
+AUTHORITY_RELEASE_ENV = "RESEARCHSTUDIO_REEL_AUTHORITY_RELEASE_ID"
+AUTHORITY_RELEASE_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,127}\Z")
 
 
 class SectionMappingError(ValueError):
@@ -849,6 +852,11 @@ def seal_video_qa_acceptance(
         raise SectionMappingError(
             "Video QA predates the sealed timeline; rerun strict QA after timeline sealing"
         )
+    authority_release = os.environ.get(AUTHORITY_RELEASE_ENV, "").strip()
+    if authority_release and AUTHORITY_RELEASE_RE.fullmatch(authority_release) is None:
+        raise SectionMappingError(
+            f"invalid {AUTHORITY_RELEASE_ENV}: {authority_release!r}"
+        )
     receipt = {
         "schema_version": QA_ACCEPTANCE_SCHEMA,
         "accepted_at": utc_now(),
@@ -865,6 +873,8 @@ def seal_video_qa_acceptance(
         "video_qa_created_at": qa_report.get("created_at"),
         "qa_inputs": qa_inputs,
     }
+    if authority_release:
+        receipt["authority_release_id"] = authority_release
     if receipt["timeline_sha256"] != mapping_report.get("timeline_sha256"):
         raise SectionMappingError("mapping receipt and timeline disagree before QA acceptance")
     write_json_atomic(out_path, receipt)
@@ -890,6 +900,23 @@ def validate_video_qa_acceptance(
         raise SectionMappingError(
             "video_qa_acceptance.json is missing; seal it only after strict Video QA passes"
         )
+    receipt_release = receipt.get("authority_release_id")
+    if receipt_release is not None and (
+        not isinstance(receipt_release, str)
+        or AUTHORITY_RELEASE_RE.fullmatch(receipt_release) is None
+    ):
+        raise SectionMappingError("Video QA acceptance has an invalid authority_release_id")
+    expected_release = os.environ.get(AUTHORITY_RELEASE_ENV, "").strip()
+    if expected_release:
+        if AUTHORITY_RELEASE_RE.fullmatch(expected_release) is None:
+            raise SectionMappingError(
+                f"invalid {AUTHORITY_RELEASE_ENV}: {expected_release!r}"
+            )
+        if receipt_release != expected_release:
+            raise SectionMappingError(
+                "Video QA acceptance authority_release_id does not match the active "
+                "Reel runtime authority release"
+            )
     raw_qa_report_path = receipt.get("video_qa_report_path")
     if not isinstance(raw_qa_report_path, str) or not raw_qa_report_path:
         raise SectionMappingError("Video QA acceptance does not identify its QA report")

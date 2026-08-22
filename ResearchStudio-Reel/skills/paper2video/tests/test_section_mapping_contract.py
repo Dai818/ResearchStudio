@@ -712,6 +712,30 @@ class SectionMappingReceiptTests(unittest.TestCase):
             ):
                 contract.validate_video_qa_acceptance(bundle)
 
+    def test_acceptance_binds_host_authority_release_but_standalone_stays_unset(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            bundle, _timeline = self._write_bundle(Path(tmp))
+            self._write_passed_qa(bundle)
+            receipt = contract.seal_video_qa_acceptance(bundle)
+            self.assertNotIn("authority_release_id", receipt)
+            self.assertEqual(receipt, contract.validate_video_qa_acceptance(bundle))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            bundle, _timeline = self._write_bundle(Path(tmp))
+            self._write_passed_qa(bundle)
+            with patch.dict(
+                "os.environ",
+                {contract.AUTHORITY_RELEASE_ENV: "reviewed-release.v1"},
+            ):
+                receipt = contract.seal_video_qa_acceptance(bundle)
+                self.assertEqual("reviewed-release.v1", receipt["authority_release_id"])
+                self.assertEqual(receipt, contract.validate_video_qa_acceptance(bundle))
+            with patch.dict(
+                "os.environ",
+                {contract.AUTHORITY_RELEASE_ENV: "different-release"},
+            ), self.assertRaisesRegex(contract.SectionMappingError, "authority_release_id"):
+                contract.validate_video_qa_acceptance(bundle)
+
     def test_viewer_map_has_only_canonical_keys_and_deterministic_title(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             bundle, _timeline = self._write_bundle(Path(tmp))
